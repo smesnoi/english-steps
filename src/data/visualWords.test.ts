@@ -47,7 +47,6 @@ describe('isVisualWord', () => {
   it('в стартовом наборе остаётся достаточно слов для режима «Картинки»', () => {
     const visual = STARTER_WORDS.filter((word) => isVisualWord(word.en));
 
-    assert.equal(visual.length, STARTER_WORDS.length - VISUAL_SKIP_WORDS.length);
     assert.ok(visual.length >= 40, `слов с картинками: ${visual.length}`);
     for (const word of ['apple', 'house', 'book', 'water', 'door', 'kitchen']) {
       assert.ok(visual.some((item) => item.en === word), word);

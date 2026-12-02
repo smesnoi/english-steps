@@ -113,7 +113,7 @@ describe('exportData', () => {
     assert.ok(!Number.isNaN(Date.parse(parsed.exportedAt)), 'exportedAt — дата в формате ISO');
     assert.deepEqual(Object.keys(parsed.data).sort(), ['dailyStats', 'seeded', 'srs', 'words']);
     assert.equal(parsed.data.seeded, true);
-    assert.equal(parsed.data.words.length, 100, '100 − удалённое + своё');
+    assert.equal(parsed.data.words.length, 1000, '1000 − удалённое + своё');
     assert.ok(parsed.data.words.some((w: Word) => w.en === 'tree'));
     assert.ok(!parsed.data.words.some((w: Word) => w.id === 'starter-010'));
     assert.equal(parsed.data.srs['starter-001'].repetitions, 2);
@@ -244,7 +244,7 @@ describe('importData: плохие файлы', () => {
     resetStore();
     useWordStore.setState({ hydrated: false });
     assert.equal(useWordStore.getState().importData(backup()), false);
-    assert.equal(useWordStore.getState().words.length, 100);
+    assert.equal(useWordStore.getState().words.length, 1000);
   });
 });
 

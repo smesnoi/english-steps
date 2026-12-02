@@ -5,24 +5,31 @@
  * «Верно» здесь значит «браузер понял именно это слово» — это проверка
  * разборчивости, а не фонетическая оценка.
  *
+ * Принимается только то же ЗВУЧАНИЕ, допусков на «одну ошибку» нет: apples ≠ apple,
+ * hallo ≠ hello, skill ≠ still, season ≠ reason (это разные слова).
+ *
  * Как считается сходство target и spoken (от 0 до 1):
  * 1. Нормализация: без регистра, знаков препинания и пробелов; цифры → слова («2» → «two»).
  * 2. Одинаковые строки → 1.
  * 3. Омофоны (two / to / too, write / right…) → 0,95.
  * 4. «Фонетическая запись»: разные написания одних и тех же согласных приводятся к одному
  *    виду (c → k, ph → f, wr → r…), ГЛАСНЫЕ СОХРАНЯЮТСЯ. Записи совпали (cat / kat) → 0,95.
- * 5. Иначе — сходство по Левенштейну (1 − расстояние / длина длинной строки), лучшее из
- *    двух: по исходным строкам и по их фонетическим записям.
+ * 5. Иначе слова разные. Для них считается сходство по Левенштейну (1 − расстояние / длина
+ *    длинной строки), но только чтобы выбрать «лучший» из вариантов распознавания и показать
+ *    его на экране: оно ограничено сверху числом 0,9 и никогда не доходит до порога.
  *
  * Soundex намеренно не используется: он игнорирует гласные, и cat, cut, cot считались бы
  * одним словом, а различать такие слова как раз и нужно.
  */
 
-/** Слово принимается как верно произнесённое, если сходство СТРОГО больше порога. */
-export const PRONUNCIATION_THRESHOLD = 0.8;
-
 /** Оценка для «то же слово, записанное иначе» (омофон или совпавшая фонетическая запись). */
-const EQUIVALENT_SCORE = 0.95;
+const SAME_SOUND_SCORE = 0.95;
+
+/** Принимается произношение с оценкой не ниже порога, то есть только то же звучание. */
+export const PRONUNCIATION_THRESHOLD = SAME_SOUND_SCORE;
+
+/** Потолок для сходства разных слов: ниже порога всегда, чтобы «почти» не засчитывалось. */
+const MAX_PARTIAL_SCORE = 0.9;
 
 // ───────────────────────────── Нормализация ─────────────────────────────
 
@@ -167,8 +174,9 @@ function similarity(a: string, b: string): number {
 // ───────────────────────────── Сравнение ─────────────────────────────
 
 /**
- * Насколько произнесённый текст похож на целевое слово: от 0 (ничего общего)
- * до 1 (то же слово). Результат принимают по порогу — см. isPronunciationAccepted.
+ * Насколько произнесённый текст похож на целевое слово: от 0 (ничего общего) до 1 (то же
+ * слово). 0,95 и выше — то же звучание; у разных слов оценка не выше 0,9.
+ * Принимают результат через isPronunciationAccepted.
  */
 export function comparePronunciation(target: string, spoken: string): number {
   const a = compact(target);
@@ -177,13 +185,14 @@ export function comparePronunciation(target: string, spoken: string): number {
   if (a === b) return 1;
 
   const groupOfA = HOMOPHONE_GROUP_OF.get(a);
-  if (groupOfA !== undefined && groupOfA === HOMOPHONE_GROUP_OF.get(b)) return EQUIVALENT_SCORE;
+  if (groupOfA !== undefined && groupOfA === HOMOPHONE_GROUP_OF.get(b)) return SAME_SOUND_SCORE;
 
   const keyA = phoneticKey(a);
   const keyB = phoneticKey(b);
-  if (keyA === keyB) return EQUIVALENT_SCORE;
+  if (keyA === keyB) return SAME_SOUND_SCORE;
 
-  return Math.max(similarity(a, b), similarity(keyA, keyB));
+  // Разные слова: сходство нужно только для выбора лучшего варианта, принять оно не может
+  return Math.min(Math.max(similarity(a, b), similarity(keyA, keyB)), MAX_PARTIAL_SCORE);
 }
 
 export interface PronunciationMatch {
@@ -209,7 +218,7 @@ export function bestPronunciationMatch(
   return best;
 }
 
-/** Принято ли произношение: сходство строго больше PRONUNCIATION_THRESHOLD. */
+/** Принято ли произношение: то же звучание, то есть оценка не ниже PRONUNCIATION_THRESHOLD. */
 export function isPronunciationAccepted(score: number): boolean {
-  return score > PRONUNCIATION_THRESHOLD;
+  return score >= PRONUNCIATION_THRESHOLD;
 }

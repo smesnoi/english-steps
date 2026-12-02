@@ -12,20 +12,15 @@ import {
   type StudyQueueOptions,
 } from '../utils/srs';
 import { STORAGE_KEYS, loadFromStorage, saveToStorage } from '../utils/storage';
+import { mergeStarterWords } from './starterMigration';
+
 // ───────────────────────────── Типы ─────────────────────────────
 
 /** Статистика за один день. */
 export interface DayStats {
-  /** Сколько слов просмотрено (сейчас растёт на 1 с каждым ответом, как и total) */
   studied: number;
-  /** Сколько ответов было верных */
   correct: number;
-  /** Сколько всего ответов */
   total: number;
-  /**
-   * Сколько слов было в статусе «выучено» на конец этого дня (снимок, а не прирост).
-   * Нужен для графика прогресса. Слово может и войти в learned, и выйти из него.
-   */
   learnedCount: number;
 }
 
@@ -45,7 +40,6 @@ export interface NewWordInput {
 export type WordWithStatus = Word & { srsStatus: WordStatus };
 
 // ───────────────────────── Валидаторы ─────────────────────────
-// Данные из localStorage могут быть повреждены или устареть — проверяем форму.
 
 const LEVELS: readonly Level[] = ['A1', 'A2', 'B1'];
 const STATUSES: readonly WordStatus[] = ['new', 'learning', 'learned'];
@@ -91,11 +85,9 @@ function isWordArray(value: unknown): value is Word[] {
   if (!Array.isArray(value)) return false;
   const items: unknown[] = value;
   if (!items.every(isWord)) return false;
-  // Одинаковые id сломали бы прогресс: такие данные считаем повреждёнными
   return new Set(items.map((item) => (item as Word).id)).size === items.length;
 }
 
-/** Запись srs: и новый формат (FSRS), и старый (только box и nextReviewAt). */
 function isStoredSrsState(value: unknown): value is StoredSrsState {
   if (!isRecord(value)) return false;
   const { nextReviewAt, box, stability, difficulty, repetitions, lapses, lastReviewedAt } = value;
@@ -117,7 +109,12 @@ function isStoredSrsMap(value: unknown): value is Record<string, StoredSrsState 
   return isRecord(value) && Object.values(value).every(isStoredSrsState);
 }
 
-/** День из хранилища: старые записи могут быть без learnedCount. */
+/** Валидатор для ключа starterIds */
+const isStarterIdsOrNull = (value: unknown): value is string[] | null => {
+  if (value === null) return true;
+  return Array.isArray(value) && value.every((id) => typeof id === 'string');
+};
+
 type StoredDayStats = Omit<DayStats, 'learnedCount'> & { learnedCount?: number };
 type StoredDailyStats = Record<string, StoredDayStats>;
 
@@ -138,7 +135,6 @@ function isStoredDailyStats(value: unknown): value is StoredDailyStats {
   );
 }
 
-/** Старым записям без learnedCount подставляем 0. */
 function normalizeDailyStats(stored: StoredDailyStats): DailyStats {
   const result: DailyStats = {};
   for (const [dayKey, day] of Object.entries(stored)) {
@@ -154,12 +150,10 @@ function normalizeDailyStats(stored: StoredDailyStats): DailyStats {
 
 // ───────────────────────── Вспомогательное ─────────────────────────
 
-/** Сколько слов сейчас в статусе «выучено». */
 function countLearned(srs: Readonly<SrsMap>): number {
   return Object.values(srs).filter((state) => getStatus(state) === 'learned').length;
 }
 
-/** Убирает записи srs для слов, которых нет в списке (например, после сброса повреждённого words). */
 function pruneSrs(srs: Readonly<SrsMap>, words: readonly Word[]): SrsMap {
   const ids = new Set(words.map((word) => word.id));
   const result: SrsMap = {};
@@ -169,31 +163,24 @@ function pruneSrs(srs: Readonly<SrsMap>, words: readonly Word[]): SrsMap {
   return result;
 }
 
-/** crypto.randomUUID есть только в защищённом контексте (https / localhost), поэтому нужен запасной вариант. */
 function createWordId(): string {
   const unique =
     typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
       ? crypto.randomUUID()
       : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
-  // Префикс отличает свои слова от стартовых (starter-...)
   return `custom-${unique}`;
 }
 
-/** Сохраняет один ключ. Если не вышло — состояние остаётся в памяти, приложение работает дальше. */
 function persist(key: string, value: unknown): void {
   if (!saveToStorage(key, value)) {
     console.warn(`[english-app] Не удалось сохранить "${key}" в localStorage`);
-    // TODO: показать баннер «не удалось сохранить прогресс» на странице прогресса
   }
 }
 
 // ───────────────────────────── Резервная копия ─────────────────────────────
 
-/** Метка файла: по ней отличаем свои резервные копии от чужих JSON. */
 const BACKUP_APP = 'english-steps';
-/** Версия формата файла. При изменении формата увеличиваем её и учим parseBackup читать старые. */
 const BACKUP_VERSION = 1;
-// Предохранители от огромных и мусорных файлов
 const MAX_BACKUP_CHARS = 2_000_000;
 const MAX_BACKUP_WORDS = 5000;
 const MAX_TEXT_LENGTH = 300;
@@ -204,7 +191,6 @@ interface ParsedBackup {
   dailyStats: DailyStats;
 }
 
-/** Слово из файла не должно ломать интерфейс: разумная длина текстов, без служебного id. */
 function isReasonableWord(word: Word): boolean {
   return (
     word.id !== '__proto__' &&
@@ -214,11 +200,6 @@ function isReasonableWord(word: Word): boolean {
   );
 }
 
-/**
- * Разбирает и проверяет резервную копию, ничего не меняя. Использует те же проверки,
- * что и загрузка из localStorage, поэтому записи старого формата (Лейтнер) тоже принимаются.
- * null — файл не наш, повреждён или не проходит проверку.
- */
 function parseBackup(json: string): ParsedBackup | null {
   if (json.length > MAX_BACKUP_CHARS) return null;
 
@@ -251,12 +232,9 @@ function parseBackup(json: string): ParsedBackup | null {
 // ───────────────────────────── Store ─────────────────────────────
 
 interface WordState {
-  /** Стартовый набор + добавленные пользователем слова */
   words: Word[];
-  /** Состояние повторения по id слова — единственный источник правды о статусе */
   srs: SrsMap;
   dailyStats: DailyStats;
-  /** true после первой загрузки из localStorage */
   hydrated: boolean;
 
   hydrate: () => void;
@@ -264,21 +242,10 @@ interface WordState {
   addWord: (input: NewWordInput) => void;
   removeWord: (id: string) => void;
   resetProgress: () => void;
-  /** Слова, прогресс повторения и статистика одним JSON — для резервной копии. */
   exportData: () => string;
-  /**
-   * Заменяет слова и прогресс данными из резервной копии.
-   * false — файл неверный или не удалось сохранить; текущие данные при этом не меняются.
-   */
   importData: (json: string) => boolean;
 }
 
-/**
- * Поля Word.status / correctCount / wrongCount здесь НЕ обновляются и в UI не читаются:
- * статус всегда считается через getStatus(srs[id]).
- * Действия до hydrate() ничего не делают, чтобы пустым состоянием
- * не перезаписать данные в localStorage.
- */
 export const useWordStore = create<WordState>()((set, get) => ({
   words: [],
   srs: {},
@@ -289,7 +256,6 @@ export const useWordStore = create<WordState>()((set, get) => ({
     if (get().hydrated) return;
 
     const storedWords = loadFromStorage<Word[]>(STORAGE_KEYS.words, [], isWordArray);
-    // Записи старого формата (Лейтнер) принимаются и мигрируют в память; на диск пишутся при первом ответе
     const storedSrs = loadFromStorage<Record<string, StoredSrsState | undefined>>(
       STORAGE_KEYS.srs,
       {},
@@ -307,15 +273,23 @@ export const useWordStore = create<WordState>()((set, get) => ({
       (value): value is boolean => typeof value === 'boolean',
     );
 
-    // Стартовый набор записываем в хранилище один раз (первый запуск).
-    // Дальше источник правды — сохранённый список, даже если он пуст,
-    // иначе удалённые пользователем слова воскресали бы при перезагрузке.
     let words: Word[];
     if (seeded) {
-      words = storedWords;
+      const knownIds = loadFromStorage<string[] | null>(
+        STORAGE_KEYS.starterIds,
+        null,
+        isStarterIdsOrNull,
+      );
+      const merge = mergeStarterWords(storedWords, knownIds, STARTER_WORDS);
+      words = merge.words;
+      if (merge.added > 0) persist(STORAGE_KEYS.words, words);
+      if (knownIds === null || merge.knownIds.length !== knownIds.length) {
+        persist(STORAGE_KEYS.starterIds, merge.knownIds);
+      }
     } else {
       words = [...STARTER_WORDS];
       persist(STORAGE_KEYS.words, words);
+      persist(STORAGE_KEYS.starterIds, STARTER_WORDS.map((word) => word.id));
       persist(STORAGE_KEYS.seeded, true);
     }
 
@@ -340,10 +314,7 @@ export const useWordStore = create<WordState>()((set, get) => ({
 
     const dayKey = toDayKey(now);
     const day = dailyStats[dayKey];
-    // Первый ответ за день: стартуем не с 0, а с текущего числа выученных слов
-    // (считаем по srs до применения ответа), иначе график «провалится» в ноль.
     const baseLearned = day?.learnedCount ?? countLearned(srs);
-    // Слово могло войти в learned (+1) или выйти из него (−1) — тогда меняем счётчик
     const delta = Number(isLearned) - Number(wasLearned);
 
     const nextDay: DayStats = {
@@ -364,7 +335,6 @@ export const useWordStore = create<WordState>()((set, get) => ({
 
     const en = input.en.trim();
     const ru = input.ru.trim();
-    // Проверку дубликатов делает форма добавления; пустые слова не принимаем вообще
     if (!en || !ru) return;
 
     const word: Word = {
@@ -393,7 +363,6 @@ export const useWordStore = create<WordState>()((set, get) => ({
     const nextSrs: SrsMap = { ...srs };
     delete nextSrs[id];
 
-    // dailyStats — история «что было в тот день», удаление слова её не переписывает
     set({ words: nextWords, srs: nextSrs });
     persist(STORAGE_KEYS.words, nextWords);
     persist(STORAGE_KEYS.srs, nextSrs);
@@ -414,7 +383,6 @@ export const useWordStore = create<WordState>()((set, get) => ({
         app: BACKUP_APP,
         version: BACKUP_VERSION,
         exportedAt: new Date().toISOString(),
-        // seeded всегда true: список слов в файле считается окончательным, стартовый набор заново не добавляется
         data: { words, srs, dailyStats, seeded: true },
       },
       null,
@@ -429,7 +397,6 @@ export const useWordStore = create<WordState>()((set, get) => ({
     const parsed = parseBackup(json);
     if (parsed === null) return false;
 
-    // Всё или ничего: если не хватило места в localStorage, возвращаем прежние данные
     const saved =
       saveToStorage(STORAGE_KEYS.words, parsed.words) &&
       saveToStorage(STORAGE_KEYS.srs, parsed.srs) &&
@@ -448,15 +415,9 @@ export const useWordStore = create<WordState>()((set, get) => ({
 }));
 
 // ──────────────────────────── Селекторы ────────────────────────────
-// Подписываемся на «сырые» поля и считаем результат в useMemo:
-// селектор, который сам создаёт новый массив/объект, в Zustand 5 вызывает бесконечные перерисовки.
 
 type StudyQueueParams = Pick<StudyQueueOptions, 'limit' | 'newLimit'>;
 
-/**
- * Очередь слов для сессии. Пересчитывается при любом изменении words/srs,
- * поэтому страницы тренировок должны зафиксировать очередь в начале сессии.
- */
 export function useStudyQueue(options: StudyQueueParams = {}): Word[] {
   const words = useWordStore((state) => state.words);
   const srs = useWordStore((state) => state.srs);
@@ -468,7 +429,6 @@ export function useStudyQueue(options: StudyQueueParams = {}): Word[] {
   );
 }
 
-/** Сколько слов пора повторить. */
 export function useDueCount(): number {
   const words = useWordStore((state) => state.words);
   const srs = useWordStore((state) => state.srs);
@@ -479,7 +439,6 @@ export function useDueCount(): number {
   );
 }
 
-/** Сколько слов ещё не изучалось. */
 export function useNewCount(): number {
   const words = useWordStore((state) => state.words);
   const srs = useWordStore((state) => state.srs);
@@ -490,14 +449,12 @@ export function useNewCount(): number {
   );
 }
 
-/** Сколько дней подряд были занятия. */
 export function useStreak(): number {
   const dailyStats = useWordStore((state) => state.dailyStats);
 
   return useMemo(() => calculateStreak(Object.keys(dailyStats)), [dailyStats]);
 }
 
-/** Статистика за сегодня. Если ответов ещё не было — нули, а learnedCount равен текущему числу выученных. */
 export function useTodayStats(): DayStats {
   const dailyStats = useWordStore((state) => state.dailyStats);
   const srs = useWordStore((state) => state.srs);
@@ -515,7 +472,6 @@ export function useTodayStats(): DayStats {
   );
 }
 
-/** Слова с вычисленным статусом — для страницы словаря. */
 export function useWordsWithStatus(): WordWithStatus[] {
   const words = useWordStore((state) => state.words);
   const srs = useWordStore((state) => state.srs);
