@@ -1,6 +1,7 @@
-import { Languages, Monitor, Moon, Sun, type LucideIcon } from 'lucide-react';
+import { Languages, LogIn, LogOut, Monitor, Moon, Sun, type LucideIcon } from 'lucide-react';
 import { Link, NavLink } from 'react-router-dom';
 import { SECTIONS } from '@/data/sections';
+import { useAuth } from '@/hooks/useAuth';
 import { useTheme, useThemeStore, type Theme } from '@/store/useThemeStore';
 
 const cx = (...parts: Array<string | false | undefined>): string =>
@@ -15,7 +16,7 @@ const THEME_OPTIONS: readonly { value: Theme; label: string; icon: LucideIcon }[
 const FOCUS_RING =
   'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500';
 
-/** Три кнопки Light / Dark / System (от 640px). */
+/** Кнопки-переключатели Light / Dark / System (от 640px). */
 function ThemeSwitch() {
   const theme = useTheme();
   const setTheme = useThemeStore((state) => state.setTheme);
@@ -24,7 +25,7 @@ function ThemeSwitch() {
     <div
       role="group"
       aria-label="Тема оформления"
-      className="hidden items-center gap-0.5 rounded-xl border border-stone-200 bg-white p-0.5 sm:flex dark:border-stone-800 dark:bg-stone-900"
+      className="hidden shrink-0 items-center gap-0.5 rounded-xl border border-stone-200 bg-white p-0.5 sm:flex dark:border-stone-800 dark:bg-stone-900"
     >
       {THEME_OPTIONS.map(({ value, label, icon: Icon }) => {
         const active = theme === value;
@@ -73,12 +74,62 @@ function ThemeCycler() {
       aria-label={`${current.label}. Нажмите, чтобы переключить: ${next.label}`}
       title={current.label}
       className={cx(
-        'rounded-xl border border-stone-200 bg-white p-2 text-stone-600 sm:hidden dark:border-stone-800 dark:bg-stone-900 dark:text-stone-300',
+        'shrink-0 rounded-xl border border-stone-200 bg-white p-2 text-stone-600 sm:hidden dark:border-stone-800 dark:bg-stone-900 dark:text-stone-300',
         FOCUS_RING,
       )}
     >
       <Icon className="h-5 w-5" aria-hidden />
     </button>
+  );
+}
+
+/** Кнопка входа / профиль пользователя Firebase. */
+function AuthButton() {
+  const { user, loading, signInWithGoogle, signOut } = useAuth();
+
+  if (loading) {
+    return (
+      <div className="h-9 w-9 shrink-0 animate-pulse rounded-xl bg-stone-200 dark:bg-stone-800" />
+    );
+  }
+
+  if (!user) {
+    return (
+      <button
+        type="button"
+        onClick={signInWithGoogle}
+        className={cx(
+          'inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-stone-200 bg-white px-3 py-1.5 text-sm font-medium text-stone-700 transition-colors hover:bg-stone-100 dark:border-stone-800 dark:bg-stone-900 dark:text-stone-200 dark:hover:bg-stone-800',
+          FOCUS_RING,
+        )}
+      >
+        <LogIn className="h-4 w-4" aria-hidden />
+        <span className="hidden sm:inline">Войти</span>
+      </button>
+    );
+  }
+
+  return (
+    <div className="flex shrink-0 items-center gap-1.5">
+      <img
+        src={user.photoURL ?? undefined}
+        alt={user.displayName ?? 'Пользователь'}
+        className="h-8 w-8 shrink-0 rounded-full border border-stone-200 dark:border-stone-700"
+        referrerPolicy="no-referrer"
+      />
+      <button
+        type="button"
+        onClick={signOut}
+        aria-label="Выйти"
+        title={`Выйти (${user.displayName ?? user.email ?? ''})`}
+        className={cx(
+          'shrink-0 rounded-xl border border-stone-200 bg-white p-2 text-stone-600 transition-colors hover:bg-stone-100 dark:border-stone-800 dark:bg-stone-900 dark:text-stone-300 dark:hover:bg-stone-800',
+          FOCUS_RING,
+        )}
+      >
+        <LogOut className="h-4 w-4" aria-hidden />
+      </button>
+    </div>
   );
 }
 
@@ -118,8 +169,8 @@ export function Navbar() {
             English Steps
           </Link>
 
-          {/* Ссылки с подписями — на широких экранах */}
-          <nav aria-label="Основная навигация" className="ml-4 hidden items-center gap-1 lg:flex">
+          {/* Ссылки у подписи — на широких экранах */}
+          <nav aria-label="Главная навигация" className="ml-4 hidden items-center gap-1 lg:flex">
             {SECTIONS.map(({ to, label, icon: Icon }) => (
               <NavLink key={to} to={to} end={to === '/'} className={desktopLinkClass}>
                 <Icon className="h-4 w-4" aria-hidden />
@@ -128,7 +179,8 @@ export function Navbar() {
             ))}
           </nav>
 
-          <div className="ml-auto">
+          <div className="ml-auto flex shrink-0 items-center gap-2">
+            <AuthButton />
             <ThemeSwitch />
             <ThemeCycler />
           </div>
