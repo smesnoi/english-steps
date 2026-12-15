@@ -1,6 +1,7 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import App from '@/App';
+import { initSync } from '@/lib/sync';
 import { useWordStore } from '@/store/useWordStore';
 import './index.css';
 
@@ -9,6 +10,9 @@ import './index.css';
 // Загружаем слова и прогресс до первого рендера: localStorage синхронный,
 // поэтому на экране не будет мигания пустого состояния.
 useWordStore.getState().hydrate();
+
+// Слушаем авторизацию и синхронизируем прогресс с Firestore.
+initSync();
 
 const container = document.getElementById('root');
 if (!container) {
