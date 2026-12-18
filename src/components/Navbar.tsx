@@ -1,4 +1,13 @@
-import { Languages, LogIn, LogOut, Monitor, Moon, Sun, type LucideIcon } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import {
+  Languages,
+  LogIn,
+  LogOut,
+  Monitor,
+  Moon,
+  Sun,
+  type LucideIcon,
+} from 'lucide-react';
 import { Link, NavLink } from 'react-router-dom';
 import { SECTIONS } from '@/data/sections';
 import { useAuth } from '@/hooks/useAuth';
@@ -83,9 +92,32 @@ function ThemeCycler() {
   );
 }
 
-/** Кнопка входа / профиль пользователя Firebase. */
+/** Аватар с выпадающим меню профиля. */
 function AuthButton() {
   const { user, loading, signInWithGoogle, signOut } = useAuth();
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+
+  // Закрытие по клику вне меню и по Escape
+  useEffect(() => {
+    if (!open) return;
+
+    const handleClickOutside = (event: MouseEvent) => {
+      if (rootRef.current && !rootRef.current.contains(event.target as Node)) {
+        setOpen(false);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setOpen(false);
+    };
+
+    document.addEventListener('mousedown', handleClickOutside);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [open]);
 
   if (loading) {
     return (
@@ -112,31 +144,65 @@ function AuthButton() {
   const name = user.displayName ?? user.email ?? 'Пользователь';
 
   return (
-    <div className="flex shrink-0 items-center gap-1.5">
-      <span
-        className="hidden max-w-[10rem] truncate text-sm font-medium text-stone-700 md:inline dark:text-stone-200"
-        title={name}
-      >
-        {name}
-      </span>
-      <img
-        src={user.photoURL ?? undefined}
-        alt={name}
-        className="h-8 w-8 shrink-0 rounded-full border border-stone-200 dark:border-stone-700"
-        referrerPolicy="no-referrer"
-      />
+    <div ref={rootRef} className="relative shrink-0">
       <button
         type="button"
-        onClick={signOut}
-        aria-label="Выйти"
-        title={`Выйти (${name})`}
+        onClick={() => setOpen((prev) => !prev)}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-label="Меню профиля"
         className={cx(
-          'shrink-0 rounded-xl border border-stone-200 bg-white p-2 text-stone-600 transition-colors hover:bg-stone-100 dark:border-stone-800 dark:bg-stone-900 dark:text-stone-300 dark:hover:bg-stone-800',
+          'flex items-center gap-1.5 rounded-xl border border-stone-200 bg-white px-1.5 py-1 text-sm font-medium text-stone-700 transition-colors hover:bg-stone-100 dark:border-stone-800 dark:bg-stone-900 dark:text-stone-200 dark:hover:bg-stone-800',
           FOCUS_RING,
         )}
       >
-        <LogOut className="h-4 w-4" aria-hidden />
+        <span
+          className="hidden max-w-[10rem] truncate md:inline"
+          title={name}
+        >
+          {name}
+        </span>
+        <img
+          src={user.photoURL ?? undefined}
+          alt={name}
+          className="h-7 w-7 shrink-0 rounded-full border border-stone-200 dark:border-stone-700"
+          referrerPolicy="no-referrer"
+        />
       </button>
+
+      {open && (
+        <div
+          role="menu"
+          className="absolute right-0 top-full z-30 mt-2 w-56 rounded-xl border border-stone-200 bg-white p-1.5 shadow-lg dark:border-stone-800 dark:bg-stone-900"
+        >
+          <div className="px-2.5 py-2">
+            <p className="truncate text-sm font-semibold text-stone-900 dark:text-stone-100">
+              {name}
+            </p>
+            {user.email && user.email !== name && (
+              <p className="mt-0.5 truncate text-xs text-stone-500 dark:text-stone-400">
+                {user.email}
+              </p>
+            )}
+          </div>
+          <div className="my-1 h-px bg-stone-200 dark:bg-stone-800" />
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setOpen(false);
+              void signOut();
+            }}
+            className={cx(
+              'flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-sm font-medium text-stone-700 transition-colors hover:bg-stone-100 dark:text-stone-200 dark:hover:bg-stone-800',
+              FOCUS_RING,
+            )}
+          >
+            <LogOut className="h-4 w-4" aria-hidden />
+            Выйти
+          </button>
+        </div>
+      )}
     </div>
   );
 }
