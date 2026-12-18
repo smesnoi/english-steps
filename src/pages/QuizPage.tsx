@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { SentenceQuiz } from '@/components/sentence/SentenceQuiz';
 import { EmptyQueue } from '@/components/session/EmptyQueue';
 import { OptionButton, getOptionState } from '@/components/session/OptionButton';
 import { SessionProgress } from '@/components/session/SessionProgress';
@@ -9,12 +10,18 @@ import { useWordStore } from '@/store/useWordStore';
 import type { Word } from '@/types';
 import { FEEDBACK_DELAY_MS, OPTIONS_COUNT, buildChoiceSession } from '@/utils/choiceSession';
 
+const FOCUS_RING =
+  'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500';
+
+type QuizTab = 'words' | 'sentences';
+
 // ───────────────────────────── Страница ─────────────────────────────
 
 /** Страница-обёртка: смена sessionKey создаёт новую сессию с новой очередью. */
 export default function QuizPage() {
   const hydrated = useWordStore((state) => state.hydrated);
   const [sessionKey, setSessionKey] = useState(0);
+  const [tab, setTab] = useState<QuizTab>('words');
 
   if (!hydrated) {
     return (
@@ -27,7 +34,61 @@ export default function QuizPage() {
     );
   }
 
-  return <QuizSession key={sessionKey} onRestart={() => setSessionKey((key) => key + 1)} />;
+  return (
+    <PageContainer>
+      <div className="mx-auto max-w-md">
+        {/* Табы */}
+        <div
+          role="tablist"
+          aria-label="Режим теста"
+          className="mb-4 flex rounded-xl border border-stone-200 bg-white p-1 dark:border-stone-800 dark:bg-stone-900"
+        >
+          <TabButton
+            active={tab === 'words'}
+            onClick={() => setTab('words')}
+            label="Слова"
+          />
+          <TabButton
+            active={tab === 'sentences'}
+            onClick={() => setTab('sentences')}
+            label="Предложения"
+          />
+        </div>
+
+        {tab === 'words' ? (
+          <QuizSession key={sessionKey} onRestart={() => setSessionKey((key) => key + 1)} />
+        ) : (
+          <SentenceQuiz />
+        )}
+      </div>
+    </PageContainer>
+  );
+}
+
+function TabButton({
+  active,
+  onClick,
+  label,
+}: {
+  active: boolean;
+  onClick: () => void;
+  label: string;
+}) {
+  return (
+    <button
+      type="button"
+      role="tab"
+      aria-selected={active}
+      onClick={onClick}
+      className={`flex-1 rounded-lg px-3 py-2 text-sm font-medium transition-colors ${FOCUS_RING} ${
+        active
+          ? 'bg-teal-600 text-white dark:bg-teal-500 dark:text-stone-950'
+          : 'text-stone-600 hover:bg-stone-100 dark:text-stone-400 dark:hover:bg-stone-800'
+      }`}
+    >
+      {label}
+    </button>
+  );
 }
 
 // ───────────────────────────── Сессия ─────────────────────────────
@@ -125,33 +186,31 @@ function QuizSession({ onRestart }: QuizSessionProps) {
       : `Неверно. Правильный ответ: ${currentWord.ru}`;
 
   return (
-    <PageContainer>
-      <div className="mx-auto max-w-md">
-        <SessionProgress current={currentIndex + 1} done={currentIndex} total={queue.length} />
+    <div>
+      <SessionProgress current={currentIndex + 1} done={currentIndex} total={queue.length} />
 
-        <div ref={questionRef}>
-          <QuestionCard word={currentWord} />
+      <div ref={questionRef}>
+        <QuestionCard word={currentWord} />
 
-          <ul className="mt-5 space-y-3">
-            {currentOptions.map((option) => (
-              <li key={option.id}>
-                <OptionButton
-                  label={option.ru}
-                  state={getOptionState(option.id, currentWord.id, selectedId)}
-                  disabled={answered}
-                  onClick={() => handleSelect(option.id)}
-                />
-              </li>
-            ))}
-          </ul>
-        </div>
-
-        {/* Результат ответа для скринридеров */}
-        <p role="status" className="sr-only">
-          {feedback}
-        </p>
+        <ul className="mt-5 space-y-3">
+          {currentOptions.map((option) => (
+            <li key={option.id}>
+              <OptionButton
+                label={option.ru}
+                state={getOptionState(option.id, currentWord.id, selectedId)}
+                disabled={answered}
+                onClick={() => handleSelect(option.id)}
+              />
+            </li>
+          ))}
+        </ul>
       </div>
-    </PageContainer>
+
+      {/* Результат ответа для скринридеров */}
+      <p role="status" className="sr-only">
+        {feedback}
+      </p>
+    </div>
   );
 }
 
