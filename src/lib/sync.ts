@@ -21,7 +21,6 @@ function scheduleSync(): void {
 
 async function pushToCloud(): Promise<void> {
   if (!currentUser) return;
-  console.log('[sync] pushToCloud', currentUser.uid);
   const { words, srs, dailyStats } = useWordStore.getState();
   try {
     await setDoc(
@@ -29,7 +28,6 @@ async function pushToCloud(): Promise<void> {
       { words, srs, dailyStats, updatedAt: serverTimestamp() },
       { merge: true },
     );
-    console.log('[sync] saved OK');
   } catch (error) {
     console.warn('[sync] Не удалось сохранить прогресс в облако', error);
   }
@@ -85,11 +83,10 @@ export function initSync(): void {
   initialized = true;
 
   onAuthStateChanged(auth, async (user) => {
-    console.log('[sync] auth changed', user?.uid ?? null);
     currentUser = user;
     if (user) {
-      subscribeStore();
       await pullFromCloud(user);
+      subscribeStore();
     } else if (syncTimer) {
       clearTimeout(syncTimer);
       syncTimer = null;
