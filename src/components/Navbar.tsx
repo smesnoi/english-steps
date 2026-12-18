@@ -109,11 +109,19 @@ function AuthButton() {
     );
   }
 
+  const name = user.displayName ?? user.email ?? 'Пользователь';
+
   return (
     <div className="flex shrink-0 items-center gap-1.5">
+      <span
+        className="hidden max-w-[10rem] truncate text-sm font-medium text-stone-700 md:inline dark:text-stone-200"
+        title={name}
+      >
+        {name}
+      </span>
       <img
         src={user.photoURL ?? undefined}
-        alt={user.displayName ?? 'Пользователь'}
+        alt={name}
         className="h-8 w-8 shrink-0 rounded-full border border-stone-200 dark:border-stone-700"
         referrerPolicy="no-referrer"
       />
@@ -121,7 +129,7 @@ function AuthButton() {
         type="button"
         onClick={signOut}
         aria-label="Выйти"
-        title={`Выйти (${user.displayName ?? user.email ?? ''})`}
+        title={`Выйти (${name})`}
         className={cx(
           'shrink-0 rounded-xl border border-stone-200 bg-white p-2 text-stone-600 transition-colors hover:bg-stone-100 dark:border-stone-800 dark:bg-stone-900 dark:text-stone-300 dark:hover:bg-stone-800',
           FOCUS_RING,
