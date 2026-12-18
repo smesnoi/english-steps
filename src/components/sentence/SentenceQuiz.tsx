@@ -1,10 +1,14 @@
-import { useMemo, useRef, useState } from 'react';
-import { Check, ChevronDown, ChevronUp, Lightbulb, RotateCcw, Volume2 } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Check, RotateCcw, Volume2 } from 'lucide-react';
 import { useSpeech } from '@/hooks/useSpeech';
+import { getWordHint } from '@/data/wordHints';
 import {
+  directionForIndex,
   isCorrectOrder,
   pickRandomSentences,
+  ruWords,
   shuffledWords,
+  type SentenceDirection,
 } from '@/utils/sentenceQuiz';
 import type { SentenceItem } from '@/data/sentences';
 
@@ -14,6 +18,7 @@ type Feedback = 'idle' | 'wrong' | 'correct' | 'failed';
 interface SentenceSessionState {
   index: number;
   sentence: SentenceItem;
+  direction: SentenceDirection;
   bank: BankWord[];
   answer: string[];
   feedback: Feedback;
@@ -21,24 +26,47 @@ interface SentenceSessionState {
   finished: boolean;
 }
 
-const SESSION_SIZE = 5;
+interface HintState {
+  word: string;
+  target: 'bank' | 'answer';
+  text: string;
+}
+
+const SESSION_SIZE = 6;
 const FOCUS_RING =
   'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500';
 
-function buildBank(sentence: SentenceItem): BankWord[] {
-  return shuffledWords(sentence).map((text, i) => ({
-    id: `${sentence.id}-w${i}`,
+function correctWordsFor(sentence: SentenceItem, direction: SentenceDirection): string[] {
+  return direction === 'ru-en' ? sentence.en : ruWords(sentence);
+}
+
+function taskTextFor(sentence: SentenceItem, direction: SentenceDirection): string {
+  return direction === 'ru-en' ? sentence.ru : sentence.enText;
+}
+
+function buildBank(
+  sentence: SentenceItem,
+  direction: SentenceDirection,
+): BankWord[] {
+  const correct = correctWordsFor(sentence, direction);
+  return shuffledWords(correct).map((text, i) => ({
+    id: `${sentence.id}-${direction}-w${i}`,
     text,
   }));
 }
 
-function createSession(sentences: SentenceItem[]): SentenceSessionState | null {
-  const first = sentences[0];
-  if (!first) return null;
+function createSession(
+  sentences: SentenceItem[],
+  index = 0,
+): SentenceSessionState | null {
+  const sentence = sentences[index];
+  if (!sentence) return null;
+  const direction = directionForIndex(index);
   return {
-    index: 0,
-    sentence: first,
-    bank: buildBank(first),
+    index,
+    sentence,
+    direction,
+    bank: buildBank(sentence, direction),
     answer: [],
     feedback: 'idle',
     attempts: 0,
@@ -52,9 +80,16 @@ export function SentenceQuiz() {
   const [state, setState] = useState<SentenceSessionState | null>(() =>
     createSession(sentences),
   );
-  const [showHint, setShowHint] = useState(false);
+  const [hint, setHint] = useState<HintState | null>(null);
+  const hintTimerRef = useRef<number | null>(null);
 
   const dragWordRef = useRef<{ from: 'bank' | 'answer'; id: string } | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (hintTimerRef.current) window.clearTimeout(hintTimerRef.current);
+    };
+  }, []);
 
   const bankRemaining = useMemo(() => {
     if (!state) return [];
@@ -71,35 +106,52 @@ export function SentenceQuiz() {
     return null;
   }
 
-  const allPlaced = state.answer.length === state.sentence.en.length;
+  const { sentence, direction, answer, feedback } = state;
+  const correctWords = correctWordsFor(sentence, direction);
+  const taskText = taskTextFor(sentence, direction);
+  const speakText = direction === 'ru-en' ? sentence.ru : sentence.enText;
+  const allPlaced = answer.length === correctWords.length;
 
-  const handleBankClick = (word: BankWord) => {
-    if (state.feedback === 'correct' || state.feedback === 'failed') return;
-    if (state.answer.length >= state.sentence.en.length) return;
-    const next: SentenceSessionState = {
-      ...state,
-      answer: [...state.answer, word.text],
-      feedback: state.feedback === 'wrong' ? 'idle' : state.feedback,
-    };
-    setState(next);
+  const showHint = (word: string, target: 'bank' | 'answer') => {
+    setHint({ word, target, text: word });
+    if (hintTimerRef.current) window.clearTimeout(hintTimerRef.current);
+    hintTimerRef.current = window.setTimeout(() => setHint(null), 1500);
   };
 
-  const handleAnswerClick = (index: number) => {
-    if (state.feedback === 'correct' || state.feedback === 'failed') return;
-    const nextAnswer = state.answer.filter((_, i) => i !== index);
+  const handleBankClick = (word: BankWord) => {
+    if (feedback === 'correct' || feedback === 'failed') return;
+    if (answer.length >= correctWords.length) return;
+
+    setState({
+      ...state,
+      answer: [...answer, word.text],
+      feedback: feedback === 'wrong' ? 'idle' : feedback,
+    });
+
+    // Тултип показываем на последнем добавленном слове (в строке ответа)
+    showHint(word.text, 'answer');
+  };
+
+  const handleAnswerClick = (index: number, word: string) => {
+    if (feedback === 'correct' || feedback === 'failed') return;
+
+    const nextAnswer = answer.filter((_, i) => i !== index);
     setState({
       ...state,
       answer: nextAnswer,
-      feedback: state.feedback === 'wrong' ? 'idle' : state.feedback,
+      feedback: feedback === 'wrong' ? 'idle' : feedback,
     });
+
+    // Тултип показываем на этом слове в банке (оно вернулось)
+    showHint(word, 'bank');
   };
 
   const handleCheck = () => {
     if (!allPlaced) return;
-    const correct = isCorrectOrder(state.answer, state.sentence.en);
+    const correct = isCorrectOrder(answer, correctWords);
     if (correct) {
       setState({ ...state, feedback: 'correct' });
-      speak(state.sentence.enText);
+      speak(direction === 'ru-en' ? sentence.enText : sentence.ru);
       return;
     }
     const attempts = state.attempts + 1;
@@ -111,27 +163,22 @@ export function SentenceQuiz() {
   };
 
   const handleRetry = () => {
-    setState({
-      ...state,
-      answer: [],
-      feedback: 'idle',
-      attempts: 0,
-    });
+    setState({ ...state, answer: [], feedback: 'idle', attempts: 0 });
   };
 
   const handleNext = () => {
-    if (!state) return;
     const nextIndex = state.index + 1;
     const nextSentence = sentences[nextIndex];
     if (!nextSentence) {
       setState({ ...state, finished: true });
       return;
     }
-    setShowHint(false);
+    setHint(null);
     setState({
       index: nextIndex,
       sentence: nextSentence,
-      bank: buildBank(nextSentence),
+      direction: directionForIndex(nextIndex),
+      bank: buildBank(nextSentence, directionForIndex(nextIndex)),
       answer: [],
       feedback: 'idle',
       attempts: 0,
@@ -157,7 +204,6 @@ export function SentenceQuiz() {
     );
   }
 
-  const { sentence, feedback, answer } = state;
   const borderClass =
     feedback === 'correct'
       ? 'border-emerald-500 bg-emerald-50 dark:bg-emerald-950/30'
@@ -167,12 +213,7 @@ export function SentenceQuiz() {
           ? 'border-red-500 bg-red-50 dark:bg-red-950/30'
           : 'border-stone-200 bg-white dark:border-stone-800 dark:bg-stone-900';
 
-  const hintParts = sentence.en.map((word, i) => ({
-    word,
-    isArticle: ['a', 'an', 'the'].includes(word.toLowerCase()),
-    isPreposition: ['in', 'on', 'at', 'to', 'of', 'for', 'with', 'from', 'by', 'about', 'into', 'over', 'under'].includes(word.toLowerCase()),
-    index: i,
-  }));
+  const correctText = direction === 'ru-en' ? sentence.enText : sentence.ru;
 
   return (
     <div className="space-y-4">
@@ -182,9 +223,9 @@ export function SentenceQuiz() {
         </span>
         <button
           type="button"
-          onClick={() => speak(sentence.ru)}
+          onClick={() => speak(speakText)}
           className={`inline-flex items-center gap-1.5 rounded-lg px-2 py-1 hover:bg-stone-100 dark:hover:bg-stone-800 ${FOCUS_RING}`}
-          aria-label="Прослушать русское предложение"
+          aria-label="Прослушать предложение"
           title="Прослушать"
         >
           <Volume2 className="h-4 w-4" aria-hidden />
@@ -192,69 +233,15 @@ export function SentenceQuiz() {
         </button>
       </div>
 
-      {/* Карточка с заданием + подсказка */}
       <div className="rounded-2xl border border-stone-200 bg-white p-4 dark:border-stone-800 dark:bg-stone-900">
-        <button
-          type="button"
-          onClick={() => setShowHint((v) => !v)}
-          className={`flex w-full items-start justify-between gap-2 text-left ${FOCUS_RING}`}
-          aria-expanded={showHint}
-        >
-          <span>
-            <span className="block text-base font-medium text-stone-900 dark:text-stone-100">
-              {sentence.ru}
-            </span>
-            <span className="mt-1 block text-xs text-stone-400">
-              Составьте перевод из слов ниже
-            </span>
-          </span>
-          <span className="mt-0.5 inline-flex shrink-0 items-center gap-1 rounded-lg border border-stone-200 px-2 py-1 text-xs font-medium text-stone-600 dark:border-stone-700 dark:text-stone-300">
-            <Lightbulb className="h-3.5 w-3.5" aria-hidden />
-            Подсказка
-            {showHint ? (
-              <ChevronUp className="h-3.5 w-3.5" aria-hidden />
-            ) : (
-              <ChevronDown className="h-3.5 w-3.5" aria-hidden />
-            )}
-          </span>
-        </button>
-
-        {showHint && (
-          <div className="mt-3 rounded-xl bg-stone-50 p-3 text-sm dark:bg-stone-800/60">
-            <p className="font-medium text-stone-800 dark:text-stone-100">
-              {sentence.enText}
-            </p>
-            <p className="mt-1.5 text-xs text-stone-500 dark:text-stone-400">
-              Структура:
-            </p>
-            <div className="mt-1 flex flex-wrap gap-1">
-              {hintParts.map(({ word, isArticle, isPreposition, index }) => (
-                <span
-                  key={`${word}-${index}`}
-                  className={`rounded-md border px-1.5 py-0.5 text-xs ${
-                    isArticle
-                      ? 'border-sky-300 bg-sky-50 text-sky-800 dark:border-sky-700 dark:bg-sky-950/40 dark:text-sky-200'
-                      : isPreposition
-                        ? 'border-violet-300 bg-violet-50 text-violet-800 dark:border-violet-700 dark:bg-violet-950/40 dark:text-violet-200'
-                        : 'border-stone-200 bg-white text-stone-700 dark:border-stone-700 dark:bg-stone-900 dark:text-stone-200'
-                  }`}
-                  title={
-                    isArticle
-                      ? 'Артикль — ставится перед существительным'
-                      : isPreposition
-                        ? 'Предлог — ставится перед существительным/местоимением'
-                        : undefined
-                  }
-                >
-                  {word}
-                </span>
-              ))}
-            </div>
-            <p className="mt-2 text-[11px] text-stone-400">
-              Голубым — артикли, фиолетовым — предлоги. Они стоят перед словами, к которым относятся.
-            </p>
-          </div>
-        )}
+        <p className="text-base font-medium text-stone-900 dark:text-stone-100">
+          {taskText}
+        </p>
+        <p className="mt-1 text-xs text-stone-400">
+          {direction === 'ru-en'
+            ? 'Составьте перевод на английском из слов ниже'
+            : 'Составьте перевод на русском из слов ниже'}
+        </p>
       </div>
 
       {/* Строка ответа */}
@@ -267,66 +254,81 @@ export function SentenceQuiz() {
               Нажимайте на слова или перетаскивайте их сюда
             </span>
           )}
-          {answer.map((word, idx) => (
-            <button
-              key={`${word}-${idx}`}
-              type="button"
-              draggable={feedback !== 'correct' && feedback !== 'failed'}
-              onDragStart={() => {
-                dragWordRef.current = { from: 'answer', id: String(idx) };
-              }}
-              onDragOver={(e) => e.preventDefault()}
-              onDrop={(e) => {
-                e.preventDefault();
-                const drag = dragWordRef.current;
-                dragWordRef.current = null;
-                if (!drag) return;
-                if (drag.from === 'answer') {
+
+          {answer.map((word, idx) => {
+            const isLast = idx === answer.length - 1;
+            const showTooltip =
+              hint?.target === 'answer' && isLast && hint.text === word;
+
+            return (
+              <button
+                key={`${word}-${idx}`}
+                type="button"
+                draggable={feedback !== 'correct' && feedback !== 'failed'}
+                onDragStart={() => {
+                  dragWordRef.current = { from: 'answer', id: String(idx) };
+                }}
+                onDragOver={(e) => e.preventDefault()}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  const drag = dragWordRef.current;
+                  dragWordRef.current = null;
+                  if (!drag || drag.from !== 'answer') return;
                   const fromIdx = Number(drag.id);
                   if (fromIdx === idx) return;
                   const next = [...answer];
                   const [moved] = next.splice(fromIdx, 1);
                   next.splice(idx, 0, moved as string);
                   setState({ ...state, answer: next });
-                }
-              }}
-              onClick={() => handleAnswerClick(idx)}
-              className={`cursor-grab rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-sm font-medium text-stone-800 shadow-sm active:cursor-grabbing dark:border-stone-700 dark:bg-stone-800 dark:text-stone-100 ${FOCUS_RING}`}
-            >
-              {word}
-            </button>
-          ))}
+                }}
+                onClick={() => handleAnswerClick(idx, word)}
+                className={`relative cursor-grab rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-sm font-medium text-stone-800 shadow-sm active:cursor-grabbing dark:border-stone-700 dark:bg-stone-800 dark:text-stone-100 ${FOCUS_RING}`}
+              >
+                {word}
+                {showTooltip && (
+                  <WordTooltip word={hint.word} direction={direction} />
+                )}
+              </button>
+            );
+          })}
         </div>
       </div>
 
-      {/* Правильный порядок при провале (2-я ошибка) */}
       {feedback === 'failed' && (
         <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm dark:border-red-900/60 dark:bg-red-950/30">
           <p className="text-xs font-medium text-red-700 dark:text-red-300">
             Правильный порядок:
           </p>
           <p className="mt-1 font-medium text-stone-900 dark:text-stone-100">
-            {sentence.enText}
+            {correctText}
           </p>
         </div>
       )}
 
       {/* Банк слов */}
       <div className="flex flex-wrap gap-2">
-        {bankRemaining.map((word) => (
-          <button
-            key={word.id}
-            type="button"
-            draggable={feedback !== 'correct' && feedback !== 'failed'}
-            onDragStart={() => {
-              dragWordRef.current = { from: 'bank', id: word.id };
-            }}
-            onClick={() => handleBankClick(word)}
-            className={`cursor-grab rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-sm font-medium text-stone-800 shadow-sm active:cursor-grabbing dark:border-stone-700 dark:bg-stone-800 dark:text-stone-100 ${FOCUS_RING}`}
-          >
-            {word.text}
-          </button>
-        ))}
+        {bankRemaining.map((word) => {
+          const showTooltip =
+            hint?.target === 'bank' && hint.text === word.text;
+
+          return (
+            <button
+              key={word.id}
+              type="button"
+              draggable={feedback !== 'correct' && feedback !== 'failed'}
+              onDragStart={() => {
+                dragWordRef.current = { from: 'bank', id: word.id };
+              }}
+              onClick={() => handleBankClick(word)}
+              className={`relative cursor-grab rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-sm font-medium text-stone-800 shadow-sm active:cursor-grabbing dark:border-stone-700 dark:bg-stone-800 dark:text-stone-100 ${FOCUS_RING}`}
+            >
+              {word.text}
+              {showTooltip && (
+                <WordTooltip word={hint.word} direction={direction} />
+              )}
+            </button>
+          );
+        })}
       </div>
 
       {/* Кнопки */}
@@ -375,5 +377,27 @@ export function SentenceQuiz() {
         )}
       </div>
     </div>
+  );
+}
+
+/** Тултип над словом: перевод/роль (для английских слов — из словаря). */
+function WordTooltip({ word, direction }: { word: string; direction: SentenceDirection }) {
+  const hint = direction === 'en-ru' ? getWordHint(word) : getWordHint(word);
+  const isRussian = /[а-яё]/i.test(word);
+
+  return (
+    <span className="pointer-events-none absolute bottom-full left-1/2 z-30 mb-1.5 -translate-x-1/2 whitespace-nowrap rounded-lg bg-stone-900 px-2.5 py-1.5 text-xs font-normal text-white shadow-lg dark:bg-stone-100 dark:text-stone-900">
+      {isRussian ? (
+        <span>{word}</span>
+      ) : hint ? (
+        <span>
+          <span className="font-semibold">{word}</span>
+          {' — '}
+          {hint.translation}
+        </span>
+      ) : (
+        <span>{word}</span>
+      )}
+    </span>
   );
 }
