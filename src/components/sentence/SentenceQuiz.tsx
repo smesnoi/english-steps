@@ -1,5 +1,5 @@
-import { useCallback, useMemo, useRef, useState } from 'react';
-import { Check, RotateCcw, Volume2, X } from 'lucide-react';
+import { useMemo, useRef, useState } from 'react';
+import { Check, ChevronDown, ChevronUp, Lightbulb, RotateCcw, Volume2 } from 'lucide-react';
 import { useSpeech } from '@/hooks/useSpeech';
 import {
   isCorrectOrder,
@@ -52,19 +52,10 @@ export function SentenceQuiz() {
   const [state, setState] = useState<SentenceSessionState | null>(() =>
     createSession(sentences),
   );
+  const [showHint, setShowHint] = useState(false);
 
   const dragWordRef = useRef<{ from: 'bank' | 'answer'; id: string } | null>(null);
 
-  const remainingWords = useMemo(() => {
-    if (!state) return [];
-    const usedInAnswer = new Set(state.answer);
-    return state.bank.filter((w) => !usedInAnswer.has(w.text) || countText(state.answer, w.text) < countText(state.bank, w.text));
-  }, [state]);
-
-  // Проще: считаем «использованные» по id не получится (в ответе только текст).
-  // Поэтому ведём отдельное множество id в ответе — но для простоты храним
-  // в answer только текст, а bank фильтруем по количеству использований.
-  // Ниже — корректная фильтрация:
   const bankRemaining = useMemo(() => {
     if (!state) return [];
     const used = new Map<string, number>();
@@ -72,7 +63,6 @@ export function SentenceQuiz() {
     return state.bank.filter((w) => {
       const u = used.get(w.text) ?? 0;
       const total = state.bank.filter((b) => b.text === w.text).length;
-      // Показываем столько экземпляров, сколько осталось неиспользованными
       return u < total;
     });
   }, [state]);
@@ -112,7 +102,6 @@ export function SentenceQuiz() {
       speak(state.sentence.enText);
       return;
     }
-    // Неверно: первый раз — жёлтый (есть попытка исправить), второй — красный
     const attempts = state.attempts + 1;
     setState({
       ...state,
@@ -138,6 +127,7 @@ export function SentenceQuiz() {
       setState({ ...state, finished: true });
       return;
     }
+    setShowHint(false);
     setState({
       index: nextIndex,
       sentence: nextSentence,
@@ -158,16 +148,7 @@ export function SentenceQuiz() {
         </p>
         <button
           type="button"
-          onClick={() => {
-            const next = pickRandomSentences(SESSION_SIZE);
-            const s = createSession(next);
-            if (s) {
-              // перезапуск: подменим sentences нельзя (useState), поэтому просто
-              // перезагрузим компонент через key — см. родителя, либо сбросим
-              // локально ниже.
-              window.location.reload();
-            }
-          }}
+          onClick={() => window.location.reload()}
           className="mt-4 rounded-xl bg-teal-600 px-4 py-2 text-sm font-medium text-white"
         >
           Ещё раз
@@ -176,7 +157,7 @@ export function SentenceQuiz() {
     );
   }
 
-  const { sentence, feedback, answer, bank } = state;
+  const { sentence, feedback, answer } = state;
   const borderClass =
     feedback === 'correct'
       ? 'border-emerald-500 bg-emerald-50 dark:bg-emerald-950/30'
@@ -185,6 +166,13 @@ export function SentenceQuiz() {
         : feedback === 'failed'
           ? 'border-red-500 bg-red-50 dark:bg-red-950/30'
           : 'border-stone-200 bg-white dark:border-stone-800 dark:bg-stone-900';
+
+  const hintParts = sentence.en.map((word, i) => ({
+    word,
+    isArticle: ['a', 'an', 'the'].includes(word.toLowerCase()),
+    isPreposition: ['in', 'on', 'at', 'to', 'of', 'for', 'with', 'from', 'by', 'about', 'into', 'over', 'under'].includes(word.toLowerCase()),
+    index: i,
+  }));
 
   return (
     <div className="space-y-4">
@@ -204,11 +192,69 @@ export function SentenceQuiz() {
         </button>
       </div>
 
+      {/* Карточка с заданием + подсказка */}
       <div className="rounded-2xl border border-stone-200 bg-white p-4 dark:border-stone-800 dark:bg-stone-900">
-        <p className="text-base font-medium text-stone-900 dark:text-stone-100">
-          {sentence.ru}
-        </p>
-        <p className="mt-1 text-xs text-stone-400">Составьте перевод из слов ниже</p>
+        <button
+          type="button"
+          onClick={() => setShowHint((v) => !v)}
+          className={`flex w-full items-start justify-between gap-2 text-left ${FOCUS_RING}`}
+          aria-expanded={showHint}
+        >
+          <span>
+            <span className="block text-base font-medium text-stone-900 dark:text-stone-100">
+              {sentence.ru}
+            </span>
+            <span className="mt-1 block text-xs text-stone-400">
+              Составьте перевод из слов ниже
+            </span>
+          </span>
+          <span className="mt-0.5 inline-flex shrink-0 items-center gap-1 rounded-lg border border-stone-200 px-2 py-1 text-xs font-medium text-stone-600 dark:border-stone-700 dark:text-stone-300">
+            <Lightbulb className="h-3.5 w-3.5" aria-hidden />
+            Подсказка
+            {showHint ? (
+              <ChevronUp className="h-3.5 w-3.5" aria-hidden />
+            ) : (
+              <ChevronDown className="h-3.5 w-3.5" aria-hidden />
+            )}
+          </span>
+        </button>
+
+        {showHint && (
+          <div className="mt-3 rounded-xl bg-stone-50 p-3 text-sm dark:bg-stone-800/60">
+            <p className="font-medium text-stone-800 dark:text-stone-100">
+              {sentence.enText}
+            </p>
+            <p className="mt-1.5 text-xs text-stone-500 dark:text-stone-400">
+              Структура:
+            </p>
+            <div className="mt-1 flex flex-wrap gap-1">
+              {hintParts.map(({ word, isArticle, isPreposition, index }) => (
+                <span
+                  key={`${word}-${index}`}
+                  className={`rounded-md border px-1.5 py-0.5 text-xs ${
+                    isArticle
+                      ? 'border-sky-300 bg-sky-50 text-sky-800 dark:border-sky-700 dark:bg-sky-950/40 dark:text-sky-200'
+                      : isPreposition
+                        ? 'border-violet-300 bg-violet-50 text-violet-800 dark:border-violet-700 dark:bg-violet-950/40 dark:text-violet-200'
+                        : 'border-stone-200 bg-white text-stone-700 dark:border-stone-700 dark:bg-stone-900 dark:text-stone-200'
+                  }`}
+                  title={
+                    isArticle
+                      ? 'Артикль — ставится перед существительным'
+                      : isPreposition
+                        ? 'Предлог — ставится перед существительным/местоимением'
+                        : undefined
+                  }
+                >
+                  {word}
+                </span>
+              ))}
+            </div>
+            <p className="mt-2 text-[11px] text-stone-400">
+              Голубым — артикли, фиолетовым — предлоги. Они стоят перед словами, к которым относятся.
+            </p>
+          </div>
+        )}
       </div>
 
       {/* Строка ответа */}
@@ -253,9 +299,21 @@ export function SentenceQuiz() {
         </div>
       </div>
 
+      {/* Правильный порядок при провале (2-я ошибка) */}
+      {feedback === 'failed' && (
+        <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm dark:border-red-900/60 dark:bg-red-950/30">
+          <p className="text-xs font-medium text-red-700 dark:text-red-300">
+            Правильный порядок:
+          </p>
+          <p className="mt-1 font-medium text-stone-900 dark:text-stone-100">
+            {sentence.enText}
+          </p>
+        </div>
+      )}
+
       {/* Банк слов */}
       <div className="flex flex-wrap gap-2">
-        {bankRemaining.map((word, idx) => (
+        {bankRemaining.map((word) => (
           <button
             key={word.id}
             type="button"
@@ -318,10 +376,4 @@ export function SentenceQuiz() {
       </div>
     </div>
   );
-}
-
-function countText(arr: string[], text: string): number {
-  let n = 0;
-  for (const t of arr) if (t === text) n += 1;
-  return n;
 }
